@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <!-- 应用主题：真正的颜色由 Compose 决定，这里只保证窗口背景不闪白。 -->
+    <!-- 白天用 Light 基类：WebView 的 prefers-color-scheme 跟随 Activity 主题的
+         isLightTheme，非 Light 主题会让页面恒判深色，「跟随系统」在白天失效。
+         基座为 opencode 原用非 Light，opencode 不依赖此机制故未暴露，DSH 网页则受影响。 -->
+    <style name="Theme.UniversalBase" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/brand_bg</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+    </style>
+
+    <style name="Theme.UniversalBase.Splash" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/splash_background</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_launcher_foreground</item>
+        <item name="windowSplashScreenAnimationDuration">180</item>
+        <item name="postSplashScreenTheme">@style/Theme.UniversalBase</item>
+    </style>
+</resources>
