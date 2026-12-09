@@ -1,6 +1,6 @@
 # dsh-pocket
 
-A pocket base app for the dsh core: it reuses the generic Linux sandbox base (Android / PRoot + Ubuntu), swaps the default core to dsh, and keeps the native chat / web / terminal surfaces.
+A pocket base app for the dsh core: it reuses the generic Linux sandbox base (Android / PRoot + Ubuntu), swaps the default core to dsh, and offers a workbench web UI / file manager / terminal.
 
 [![CI](https://github.com/zengxu7766-hub/dsh-pocket/actions/workflows/android.yml/badge.svg)](https://github.com/zengxu7766-hub/dsh-pocket/actions/workflows/android.yml)
 [![License](https://img.shields.io/github/license/zengxu7766-hub/dsh-pocket)](https://github.com/zengxu7766-hub/dsh-pocket/blob/main/LICENSE)
@@ -42,7 +42,7 @@ The token is regenerated on every start, so it cannot be pre-written into config
 
 1. `ServerController.pump()` mirrors container output into the log and matches that line with the recipe regex;
 2. the captured URL is stored in `ServerStatus.launchUrl`;
-3. `WebScreen` and "Open in browser" both use `status.webUrl` (token when available, plain URL otherwise).
+3. The workbench page (`WebActivity`) and "Open in browser" both use `status.webUrl` (token when available, plain URL otherwise).
 
 ### Why the health check can only look at the port
 
@@ -56,14 +56,13 @@ Judging readiness by a JSON field would report "never healthy", so the recipe us
 
 | Area | Notes |
 | --- | --- |
-| One-tap install | 5-step pipeline: runtime → Ubuntu rootfs → base tools (apt) → Node.js → agent core; every step retryable and resumable |
-| Mirror speed test | Ubuntu / apt / Node / npm mirrors, tested with **real files** via Range requests (latency + bandwidth) |
+| One-tap install | 6-step pipeline: runtime → Ubuntu rootfs → base tools (apt) → Node.js → agent core → container config; every step retryable and resumable |
+| Mirror speed test | Ubuntu / Node / npm mirrors, tested with **real files** via Range requests (latency + bandwidth); apt uses the system source |
 | Service management | Foreground service with notification status and a stop action; health check driven by the recipe |
-| Native chat | Session list, streaming replies, collapsible reasoning, tool-call cards, permission prompts, model switching |
-| Session diff | Per-session list of files the agent touched with `+/-` counts and a locally computed unified diff |
-| Web UI | Embedded WebView for the dsh web UI, with an option to open it in an external browser |
+| Workbench | A standalone native WebView page (`WebActivity`) opens the dsh Web UI; models, keys and chats are configured in the web UI |
+| File manager | Browse the workspace directory and view file contents (container `/root/workspace` maps to a phone folder) |
 | Terminal | Shell-like command execution with preserved cwd; separate install and runtime logs |
-| Settings | Provider API keys, default model, port, permission policy, low-memory mode, workspace, theme |
+| Settings | Port, permission policy, workspace, accessibility bridge, device shell, appearance, maintenance (models and keys are managed in the dsh web UI) |
 | UI | **Chinese / English** switchable in-app; light / dark / follow-system themes |
 | Workspace | A real phone directory (default `/sdcard/DSH`) mounted at `/root/workspace`; shared storage is **not** mounted wholesale by default |
 | Doctor | Read-only checks (arch / runtime / rootfs / git / core / DNS / space / port / keys / permissions) with a copyable report |
@@ -151,14 +150,14 @@ node tools/verify-apk.mjs app/build/outputs/apk/release/app-release.apk
 ## First run
 
 1. **Install the environment** (Setup tab)
-   - Run "Speed test all" to pick the fastest mirrors;
+   - Run "Test all mirrors" to pick the fastest mirrors;
    - Tap "Install everything" and keep the app in the foreground;
    - Both the rootfs (~30 MB) and the dsh dependencies (~1.3 GB) support resuming.
-2. **Configure a model** (Settings → Models & keys)
-   - Enter any provider's API key, then "Save and restart the service".
-3. **Chat** (Chat tab) or **open the web UI** (Home → Open web UI).
-4. **Workspace**: `/sdcard/DSH` is mounted into the container by default. Grant "all files access"
-   from Home on first use, or switch to an internal workspace in Settings.
+2. **Start the service**: on Home tap "Start service"; once green, the notification reads "DeepSeek Harness running".
+3. **Open the workbench**: on Home tap "Open workbench" and configure models, API keys and chats in the dsh Web UI —
+   the app has no model/key settings of its own.
+4. **Workspace**: `/sdcard/DSH` is mounted into the container by default. Tap "Grant" on Home on first use,
+   or change the folder in Settings → Workspace.
 
 ---
 
@@ -166,23 +165,23 @@ node tools/verify-apk.mjs app/build/outputs/apk/release/app-release.apk
 
 ```
 ┌─────────────────────────── Android app (Kotlin + Compose) ────────────────────────────┐
-│  Home / Chat / Terminal / Settings      native client ←→ 127.0.0.1:4096                │
+│  Home / Files / Terminal / Settings      workbench web UI ←→ 127.0.0.1:4096            │
 │  ServerService (foreground service, notification status + stop action, WakeLock)       │
 │  Installer (step pipeline)  Repos (mirrors/versions)  Downloader  TarExtract            │
-│  CoreRegistry (core recipe table) ← swapping cores changes only this                   │
+│  CoreRegistry (in CoreRecipe.kt) ← swapping cores changes only this                     │
 └───────────────┬───────────────────────────────────────────────────────────────────────┘
                 │ ProcessBuilder (LD_LIBRARY_PATH / PROOT_LOADER / PROOT_TMP_DIR)
         ┌───────▼────────┐        nativeLibraryDir (the only executable location)
         │  proot + loader │◄────── libproot.so / libprootloader.so (bundled in the APK)
         └───────┬────────┘
-                │ fake root(-0) + bind(/dev /proc /sys /system /apex /sdcard ↔ /root/workspace)
+                │ fake root(-0) + bind(/dev /proc /sys /system /apex /vendor /sdcard + workspace ↔ /root/workspace)
      ┌──────────▼──────────┐
      │ files/linux/ubuntu  │  Ubuntu 24.04 arm64 (rootfs downloaded and extracted)
      │  /usr/local/bin/dsh  ← npm global package @deepseek-ai/dsh
      └──────────┬──────────┘
                 │ dsh web --host 127.0.0.1 --port 4096 --no-open
      ┌──────────▼──────────┐
-     │ HTTP + Web UI       │  native chat and WebView share one port (launch-token auth)
+     │ HTTP + Web UI       │  standalone native WebView page (WebActivity), launch-token auth
      └─────────────────────┘
 ```
 
@@ -215,7 +214,7 @@ Notable pitfalls encoded in the code:
 
 - checks the bundled runtime (`tools/fetch-boot-runtime.mjs --check`);
 - runs the **unit test suite** (parsers, config, version comparison, upstream files, tar safety,
-  command guard, workspace policy, unified diff, proot args, i18n, **core recipe constraints**);
+  command guard, workspace policy, Markdown parsing, proot args, i18n, **core recipe constraints**);
 - builds the release APK and self-checks it with `tools/verify-apk.mjs` (bundled ELFs byte-identical,
   arm64-v8a only, container scripts present, Shizuku classes in the dex);
 - publishes the artifact to the rolling `ci-latest` release.
@@ -232,8 +231,9 @@ OEM power policies), the Shizuku user service, apt over a mobile network,
 ## FAQ
 
 **The service times out or exits immediately.**
-Check Terminal → runtime log. The usual causes are a missing API key, low memory, or an incomplete
-core install (a failed step 5). Try enabling low-memory mode in Settings.
+Check Terminal → runtime log. The usual causes are low memory or an incomplete core install
+(a failed agent-core step). API keys are configured in the dsh workbench web UI and do not affect
+service startup. Try the battery-saving switches in Settings.
 
 **The web UI shows 401 or stays blank.**
 dsh authenticates with a launch-token. The app scrapes the tokenized URL from the startup log;

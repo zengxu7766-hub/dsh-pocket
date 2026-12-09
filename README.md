@@ -1,6 +1,6 @@
 # dsh-pocket
 
-dsh 核心的口袋基座 App：复用通用 Linux 沙箱基座（Android/PRoot+Ubuntu），默认核心换成 dsh，原生对话/Web/终端
+dsh 核心的口袋基座 App：复用通用 Linux 沙箱基座（Android/PRoot+Ubuntu），默认核心换成 dsh，提供工作台网页 / 文件管理 / 终端
 
 > **简体中文** | [English](README.en.md)
 
@@ -17,7 +17,7 @@ dsh 核心的口袋基座 App：复用通用 Linux 沙箱基座（Android/PRoot+
 ## 它是什么
 
 - **一个启动器**：内置 `proot`（Termux 官方 aarch64 构建）+ 一键安装的 Ubuntu 24.04 rootfs。
-- **一个原生客户端**：对话页直连容器里的 dsh 服务，另有 dsh 的 Web UI（WebView）与终端。
+- **一个工作台入口**：用独立原生 WebView 页（`WebActivity`）打开 dsh 的 Web UI，模型与密钥都在网页里配置。
 - **一个终端**：在容器里跑任意命令，看安装日志与运行日志。
 - **完全离线可控**：所有下载都走**你选的镜像**，密钥只写入 App 私有目录，不上传任何地方。
 
@@ -48,7 +48,7 @@ dsh web: http://127.0.0.1:4096/?token=xxxxxxxx
 
 1. `ServerController.pump()` 边把容器输出搬进日志，边用配方里的正则抓这行；
 2. 抓到的 URL 存进 `ServerStatus.launchUrl`；
-3. `WebScreen` 与「用浏览器打开」都改用 `status.webUrl`（有 token 用 token，没有退回普通地址）。
+3. 工作台网页（`WebActivity`）与「用浏览器打开」都改用 `status.webUrl`（有 token 用 token，没有退回普通地址）。
 
 ### 为什么健康检查只能看端口
 
@@ -62,12 +62,11 @@ dsh 的根路径在没带 token 时直接返回 401，也没有 `/global/health`
 
 | 模块 | 说明 |
 | --- | --- |
-| 一键安装 | 5 步流水线：运行时就绪 → Ubuntu rootfs → 基础工具（apt）→ Node.js → 智能体核心；每步可单独重试、可续传 |
-| 多源测速 | Ubuntu / apt / Node / npm 四类镜像，用**真实文件**做 Range 测速（延迟 + 带宽），自动选最快 |
+| 一键安装 | 6 步流水线：运行时就绪 → Ubuntu rootfs → 基础工具（apt）→ Node.js → 智能体核心 → 容器配置；每步可单独重试、可续传 |
+| 多源测速 | Ubuntu / Node / npm 三类镜像，用**真实文件**做 Range 测速（延迟 + 带宽）；apt 走系统源 |
 | 服务管理 | 前台服务常驻，通知栏显示状态与「停止」动作；健康检查按核心配方走 |
-| 原生对话 | 会话列表、流式回复、思考过程折叠、工具调用卡片、权限请求、模型与代理切换 |
-| 本次改动 | 会话页点开：列出 agent 改过的文件与 `+/-` 统计，逐行看统一差分（本地计算，可复制） |
-| Web UI | 内嵌 WebView 打开 dsh 的 Web UI，可跳外部浏览器 |
+| 工作台 | 独立的原生 WebView 页（`WebActivity`）打开 dsh Web UI，模型、密钥与对话都在网页里配置 |
+| 文件管理 | 浏览工作区目录、查看文件内容（容器 `/root/workspace` 与手机目录对应） |
 | 终端 | 类 shell 的命令执行（cwd 保持），快捷命令；安装日志 / 运行日志各一份 |
 | 设置 | 常用 provider 的 API Key、默认模型、端口、权限策略、低内存模式、工作区、主题、维护工具 |
 | 界面 | **中文 / English 应用内切换**；**白天 / 黑夜 / 跟随系统**三档主题，顶栏一键切换 |
@@ -164,12 +163,11 @@ node tools/verify-apk.mjs app/build/outputs/apk/release/app-release.apk
    - 建议先点「全线测速」挑最快的镜像；
    - 点「一键安装」，保持 App 在前台；
    - 下载 rootfs（约 30 MB）与 dsh 依赖（约 1.3 GB）都支持断点续传，中断了再点一次即可。
-2. **配模型**（设置 → 模型与密钥）
-   - 填一个 provider 的 API Key（DeepSeek / Anthropic / OpenAI / OpenRouter / 通义 / 智谱 / 硅基流动…）；
-   - 点「保存并重启服务」生效。
-3. **开聊**（对话页）或 **开网页**（首页 → 打开网页）。
+2. **启动服务**：回到首页点「启动服务」，状态变绿后通知栏会显示「DeepSeek Harness 运行中」。
+3. **打开工作台**：首页点「打开工作台」，在 dsh 的 Web UI 里配模型、API Key 并开始对话——
+   模型与密钥由 dsh 网页版自己管理，App 里没有这一项设置。
 4. **工作区**：默认把 `/sdcard/DSH` 挂进容器。第一次用建议在首页点「去授权」给「所有文件访问权限」，
-   或者直接改成内部工作区（设置 → 工作区）。
+   或者到「设置 → 工作区」改成别的目录。
 
 ---
 
@@ -177,23 +175,23 @@ node tools/verify-apk.mjs app/build/outputs/apk/release/app-release.apk
 
 ```
 ┌─────────────────────────── Android App（Kotlin + Compose） ───────────────────────────┐
-│  首页 / 对话 / 终端 / 设置            原生客户端 ←→ 127.0.0.1:4096                    │
+│  首页 / 文件 / 终端 / 设置            工作台网页 ←→ 127.0.0.1:4096                    │
 │  ServerService（前台服务，通知栏状态 + 停止动作，Partial WakeLock）                    │
 │  Installer（分步流水线）  Repos（测速/发现版本）  Downloader（续传/多源）  TarExtract    │
-│  CoreRegistry（核心配方表）← 换核心只改这里                                           │
+│  CoreRegistry（核心配方表，定义在 CoreRecipe.kt）← 换核心只改这里                       │
 └───────────────┬───────────────────────────────────────────────────────────────────────┘
                 │ ProcessBuilder（LD_LIBRARY_PATH / PROOT_LOADER / PROOT_TMP_DIR）
         ┌───────▼────────┐        nativeLibraryDir（唯一可执行目录）
         │  proot + loader │◄────── libproot.so / libprootloader.so（APK 内置）
         └───────┬────────┘
-                │ fake root(-0) + bind(/dev /proc /sys /system /apex /sdcard ↔ /root/workspace)
+                │ fake root(-0) + bind(/dev /proc /sys /system /apex /vendor /sdcard + 工作区 ↔ /root/workspace)
      ┌──────────▼──────────┐
      │ files/linux/ubuntu  │  Ubuntu 24.04 arm64（rootfs 由镜像下载解压）
      │  /usr/local/bin/dsh  ← npm 全局包 @deepseek-ai/dsh
      └──────────┬──────────┘
                 │ dsh web --host 127.0.0.1 --port 4096 --no-open
      ┌──────────▼──────────┐
-     │ HTTP + Web UI       │  原生对话页与 WebView 共用同一端口（launch-token 认证）
+     │ HTTP + Web UI       │  独立原生 WebView 页（WebActivity）打开，launch-token 认证
      └─────────────────────┘
 ```
 
@@ -225,7 +223,7 @@ CI（`.github/workflows/android.yml`）在 `ubuntu-latest` 上执行：
 
 - 校验内置运行时（`tools/fetch-boot-runtime.mjs --check`）；
 - **单元测试**全绿（解析 / 配置 / 版本比较 / 上游文件 / tar 安全边界 / 危险命令防护 / 工作区策略 /
-  统一差分 / proot 参数 / 多语言 / 核心配方约束）；
+  Markdown 解析 / proot 参数 / 多语言 / 核心配方约束）；
 - 构建 Release APK，并用 `tools/verify-apk.mjs` 自检（内置 ELF 逐字节一致、只含 arm64-v8a、
   容器脚本齐全、Shizuku 类在 dex 里）；
 - 产物发布到 `ci-latest` 这个固定 tag 的 Release。
@@ -244,22 +242,23 @@ CI（`.github/workflows/android.yml`）在 `ubuntu-latest` 上执行：
 
 装了 APK 之后，按这个顺序过一遍最省事（有问题就把「设置 → 导出日志」发我）：
 
-1. **安装环境**：安装页 →「全线测速」→「一键安装」→ 5 步都过（重点看第 4 步 Node 与第 5 步核心）；
+1. **安装环境**：安装页 →「全线测速」→「一键安装」→ 6 步都过（重点看 Node 与「智能体核心」两步）；
 2. **服务**：首页 →「启动服务」→ 状态变绿，通知栏出现「DeepSeek Harness 运行中」；
-3. **配 Key**：设置 → 模型与密钥 → 填一个 provider 的 Key →「保存并重启服务」；
-4. **网页**：首页 →「打开网页」→ 应直接进入 dsh 的 Web UI（不需要手动贴 token）；
+3. **工作台**：首页 →「打开工作台」→ 应直接进入 dsh 的 Web UI（不需要手动贴 token），模型与 Key 在这里配；
+4. **文件**：底部「文件」页能浏览 `/sdcard/DSH` 工作区里的文件；
 5. **终端**：终端页 `dsh --version`、`node -v`、`git --version`、`cd /root/workspace && ls`；
 6. **设备桥（可选）**：设置里开启设备 Shell（需装 Shizuku 并授权）→ 容器里 `dexec 'getprop ro.product.model'`；
-7. **语言 / 主题**：设置 → 外观 → 切 English、切浅色/深色，确认整个界面与通知立即变化；
-8. **长跑**：让 agent 跑一个 10 分钟以上的任务，看通知栏状态、进度与「停止」是否正常。
+7. **无障碍桥（可选）**：设置 →「无障碍桥」里开启，让 agent 能读屏与点击（独立于 Shizuku）；
+8. **语言 / 主题**：设置 → 外观 → 切 English、切浅色/深色，确认整个界面与通知立即变化；
+9. **长跑**：在 dsh 工作台里让 agent 跑一个 10 分钟以上的任务，看通知栏状态与「停止」是否正常。
 
 ---
 
 ## 常见问题
 
 **服务启动超时 / 一启动就退出？**
-看「终端 → 运行日志」。最常见的原因是没配 API Key、内存不足，或 dsh 依赖没装完
-（第 5 步失败过）。可以在设置里打开「低内存模式」。
+看「终端 → 运行日志」。最常见的原因是内存不足，或 dsh 依赖没装完（核心安装步骤失败过）。
+API Key 是在 dsh 工作台网页里配的，不影响服务启动。可以在设置里打开省电/低内存相关开关。
 
 **网页打开是 401 / 空白？**
 dsh 用 launch-token 认证。App 会自动从启动日志里抓带 token 的地址；
@@ -289,14 +288,17 @@ adb shell settings put global settings_enable_monitor_phantom_procs false
 
 ```
 app/src/main/java/com/dshpocket/agent/
-├── core/            容器与安装：BasePaths Proot GuestShell Installer Repos Downloader
+├── core/            容器与安装：PocketPaths Proot GuestShell Installer Repos Downloader
 │                    TarExtract FileOps（不跟随软链的删除/统计） ServerController NetworkBridge
-│                    CoreRecipe（核心配方表） AgentConfig SettingsStore Versions
+│                    CoreRecipe（核心配方表，含 CoreRegistry） AgentConfig SettingsStore Versions
 │                    UpstreamParsers（纯解析，有单测） Doctor（一键体检）
 │                    ShizukuBridge + DeviceShellManager（设备 Shell 桥）
-├── data/            服务端类型与 REST/SSE 客户端
+│                    A11yBridgeManager（无障碍桥，独立于 Shizuku）
 ├── service/         前台服务与通知 + DeviceShellServer（本地 HTTP 桥）+ DeviceShellUserService（Shizuku 侧 Stub）
-├── ui/              Compose 界面：Home / Setup / Chat / Terminal / Web / Settings / Doctor + 自绘图标
+│                    A11yBridgeServer + PocketAccessibilityService（手机 UI 自动化桥）
+├── ui/              Compose 界面：Home / Setup / FileManager / Terminal / Settings / Doctor + 自绘图标
+├── WebActivity.kt   独立原生 WebView 工作台页（打开 dsh Web UI）
+├── MainActivity.kt / PocketApp.kt  入口与应用类
 └── util/
 
 app/src/main/aidl/            Shizuku 用户服务的 Binder 接口（含 destroy 保留事务）
